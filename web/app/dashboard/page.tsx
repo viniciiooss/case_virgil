@@ -303,11 +303,35 @@ export default function Dashboard() {
   );
 }
 
-const DRIVE_STEPS: [string, string][] = [
-  ["📧 Boas-vindas", "pre_welcome"],
-  ["💬 RSVP (WhatsApp)", "pre_rsvp"],
-  ["💬 Lembrete", "pre_logistics"],
-  ["📧 Follow-up comercial", "post_connect"],
+const DRIVE_STEPS: { group: string; steps: [string, string][] }[] = [
+  {
+    group: "Pré-evento",
+    steps: [
+      ["📧 Boas-vindas", "pre_welcome"],
+      ["📧 Por que importa", "pre_why_matters"],
+      ["💬 Nudge (não abriu)", "pre_why_nudge_wa"],
+      ["💬 RSVP", "pre_rsvp"],
+      ["📧 Antecipação", "pre_anticipation"],
+      ["💬 Véspera", "pre_logistics"],
+      ["💬 Manhã do evento", "pre_day_of"],
+    ],
+  },
+  {
+    group: "Pós-evento (compareceu)",
+    steps: [
+      ["📧 Agradecimento", "post_thanks"],
+      ["📧 Follow-up comercial", "post_connect"],
+      ["💬 Prova social", "post_social_proof"],
+      ["📧 Última chamada", "post_last_call"],
+    ],
+  },
+  {
+    group: "No-show",
+    steps: [
+      ["📧 Recap / gravação", "noshow_recap"],
+      ["💬 Convite 1:1", "noshow_meeting"],
+    ],
+  },
 ];
 
 // Rótulos em PT de cada etapa da régua (espelha app/agent/copywriter.py:STEP_LABELS).
@@ -346,13 +370,20 @@ function LeadDetail({ data, onSend, busy }: { data: any; onSend: (id: number, ke
       </div>
 
       <div>
-        <div className="mb-1 text-[11px] uppercase tracking-wide text-ink-muted">Disparar etapa da régua</div>
-        <div className="flex flex-wrap gap-1.5">
-          {DRIVE_STEPS.map(([label, key]) => (
-            <button key={key} disabled={busy} onClick={() => onSend(lead.id, key)}
-              className="rounded-md border border-rule px-2 py-1 text-[11px] text-ink-muted transition hover:bg-paper-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-              {label}
-            </button>
+        <div className="mb-2 text-[11px] uppercase tracking-wide text-ink-muted">Disparar etapa da régua</div>
+        <div className="space-y-2.5">
+          {DRIVE_STEPS.map(({ group, steps }) => (
+            <div key={group}>
+              <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-ink-faint">{group}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {steps.map(([label, key]) => (
+                  <button key={key} disabled={busy} onClick={() => onSend(lead.id, key)}
+                    className="rounded-md border border-rule px-2 py-1 text-[11px] text-ink-muted transition hover:bg-paper-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-40">
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           ))}
         </div>
       </div>
