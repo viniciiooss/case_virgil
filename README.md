@@ -496,7 +496,7 @@ Dashboard com filtros por evento, região, setor, canal, etapa e status. Métric
 
 ```bash
 cp .env.example .env
-# Opcional: adicionar ANTHROPIC_API_KEY ou OPENROUTER_API_KEY para LLM real
+# adicionar ANTHROPIC_API_KEY ou OPENROUTER_API_KEY para LLM real
 docker compose -f infra/docker-compose.yml up --build
 ```
 
