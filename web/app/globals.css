@@ -1,0 +1,132 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Kinpaku theme — inspired by impeccable.style. Two modes, toggled via the
+ * `light` / `dark` class on <html> (same mechanism the reference site uses).
+ * Warm ivory paper (light) or warm lacquer black (dark); gold (kinpaku) is the
+ * single accent voice in both, teal patina carries interaction.
+ */
+
+/* Light (paper) — the default authored values, also under html.light. */
+:root,
+html.light {
+  color-scheme: light;
+
+  --paper: oklch(97% 0.012 95);
+  --paper-raised: oklch(99% 0.008 95);
+  --paper-sunken: oklch(94% 0.014 95);
+  --ink: oklch(25% 0.018 95);
+  --ink-muted: oklch(45% 0.015 95);
+  --ink-faint: oklch(55% 0.012 95);
+
+  --kinpaku: oklch(84% 0.19 80);        /* gold leaf — fills / large */
+  --kinpaku-ink: oklch(52% 0.105 78);   /* gold as TEXT, ~5:1 on paper */
+  --kinpaku-deep: oklch(47% 0.08 78);
+
+  --patina: oklch(70% 0.12 188);
+  --patina-deep: oklch(49% 0.08 188);
+
+  --rule: oklch(25% 0.02 95 / 0.12);
+  --rule-strong: oklch(61% 0.085 78 / 0.45);
+  --gold-hairline: oklch(61% 0.085 78 / 0.28); /* thin gold-leaf edge on elevated surfaces */
+
+  --glow-top: oklch(99% 0.02 88);
+
+  /* Paper shadows: warm, soft, low. Depth, not drama. */
+  --shadow-rest: 0 1px 2px oklch(30% 0.03 70 / 0.05), 0 1px 1px oklch(30% 0.03 70 / 0.04);
+  --shadow-lift: 0 2px 4px oklch(30% 0.03 70 / 0.06), 0 6px 16px oklch(30% 0.03 70 / 0.08);
+
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Dark (lacquer) — warm near-black paper, light text, gold/patina preserved. */
+html.dark {
+  color-scheme: dark;
+
+  --paper: oklch(7% 0.006 95);
+  --paper-raised: oklch(11% 0.006 95);
+  --paper-sunken: oklch(15% 0.008 95);
+  --ink: oklch(91% 0.008 95);
+  --ink-muted: oklch(72% 0.01 95);
+  --ink-faint: oklch(60% 0.012 95);
+
+  --kinpaku: oklch(84% 0.19 80);        /* gold reads bright on lacquer */
+  --kinpaku-ink: oklch(80% 0.135 82);   /* gold as TEXT on dark, AA */
+  --kinpaku-deep: oklch(70% 0.12 82);
+
+  --patina: oklch(70% 0.12 188);
+  --patina-deep: oklch(76% 0.1 188);    /* lift teal for dark contrast */
+
+  --rule: oklch(78% 0 0 / 0.14);
+  --rule-strong: oklch(74% 0.09 82 / 0.5);
+  --gold-hairline: oklch(80% 0.135 82 / 0.22); /* gold edge reads as light on lacquer */
+
+  --glow-top: oklch(16% 0.02 95);
+
+  /* On lacquer, black shadows vanish — depth comes from a soft warm halo. */
+  --shadow-rest: 0 1px 2px oklch(0% 0 0 / 0.4);
+  --shadow-lift: 0 4px 16px oklch(0% 0 0 / 0.45), 0 0 0 1px oklch(80% 0.135 82 / 0.08);
+}
+
+body {
+  background-color: var(--paper);
+  background-image: radial-gradient(1200px 600px at 50% -10%, var(--glow-top) 0%, var(--paper) 60%);
+  background-attachment: fixed;
+  color: var(--ink);
+  min-height: 100vh;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Keyboard focus ring — teal patina, consistent across interactive surfaces. */
+:focus-visible {
+  outline: 2px solid var(--patina-deep);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Editorial depth utilities (theme-aware, opaque — no glass). */
+.shadow-paper { box-shadow: var(--shadow-rest); }
+.shadow-paper-lift { box-shadow: var(--shadow-lift); }
+
+/* Kinpaku edge: a thin gold-leaf hairline along the top of an elevated card,
+   like real gilding catching the light. Decorative-minimal, never a side stripe. */
+.gold-edge {
+  position: relative;
+}
+.gold-edge::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--gold-hairline) 18%,
+    var(--gold-hairline) 82%,
+    transparent
+  );
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* Interactive lift: surfaces nudge up 1px and deepen their shadow on hover.
+   Reduced-motion users get the color/shadow change without the translate. */
+.lift {
+  transition: transform 160ms var(--ease), box-shadow 160ms var(--ease), background-color 160ms var(--ease);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .lift:hover { transform: translateY(-1px); }
+}
+.lift:hover { box-shadow: var(--shadow-lift); }

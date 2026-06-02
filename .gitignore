@@ -1,0 +1,84 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Local agent/tooling state
+.agents/
+.claude/
+.codex/
+.impeccable/
+skills-lock.json
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Logs / runtime files
+*.log
+*.pid
+*.seed
+*.trace
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+api/.deepeval/
+
+# Node / Next
+node_modules/
+.next/
+out/
+dist/
+build/
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Docker/local data
+pgdata/
+evolution_data/
+evolution_pgdata/
+*.sql
+*.dump
+*.sqlite
+*.sqlite3
+
+# Demo evidence and personal recordings
+test-recordings/
+recordings/
+screenshots/
+*.mov
+*.mp4
+*.webm
+
+# Local/private prompt material
+Case - AI Engineer (2026).pdf
+
+# Generated reports/artifacts
+reports/
+artifacts/
+tmp/
+temp/

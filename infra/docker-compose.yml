@@ -1,0 +1,157 @@
+name: vigil-funnel
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: vigil
+      POSTGRES_PASSWORD: vigil
+      POSTGRES_DB: vigil
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vigil"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # Web inbox
+
+  evolution-db:
+    image: postgres:15-alpine
+    profiles: ["whatsapp"]
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: evolution
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  evolution:
+    image: evoapicloud/evolution-api:latest
+    platform: linux/amd64
+    profiles: ["whatsapp"]
+    environment:
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-changeme}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:evolution@evolution-db:5432/evolution
+      CACHE_REDIS_ENABLED: "false"
+    ports:
+      - "8080:8080"
+    volumes:
+      - evolution_data:/evolution/instances
+    depends_on:
+      evolution-db: {condition: service_healthy}
+
+  api:
+    build: ../api
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://vigil:vigil@db:5432/vigil
+      REDIS_URL: redis://redis:6379/0
+      EVOLUTION_API_URL: http://evolution:8080
+      # E-mail de teste via Mailpit (sem auth/TLS) -> inbox em http://localhost:8025
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USE_TLS: "false"
+      SMTP_USE_SSL: "false"
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      EMAIL_FROM: vigil-summit@vigil.ai
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001
+      WHATSAPP_TEST_MODE: ${WHATSAPP_TEST_MODE:-true}
+      WHATSAPP_ALLOWED_NUMBERS: ${WHATSAPP_ALLOWED_NUMBERS:-5593991271984}
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      mailpit: {condition: service_started}
+    ports:
+      - "8000:8000"
+    command: >
+      sh -c "alembic upgrade head &&
+             python -m app.seed.seed &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    build: ../api
+    profiles: ["worker"]
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://vigil:vigil@db:5432/vigil
+      REDIS_URL: redis://redis:6379/0
+      EVOLUTION_API_URL: http://evolution:8080
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USE_TLS: "false"
+      SMTP_USE_SSL: "false"
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      EMAIL_FROM: vigil-summit@vigil.ai
+      WORKER_BEAT_ENABLED: ${WORKER_BEAT_ENABLED:-false}
+      WHATSAPP_TEST_MODE: ${WHATSAPP_TEST_MODE:-true}
+      WHATSAPP_ALLOWED_NUMBERS: ${WHATSAPP_ALLOWED_NUMBERS:-5593991271984}
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      evolution: {condition: service_started}
+      mailpit: {condition: service_started}
+    command: celery -A app.worker.celery_app worker --beat --loglevel=info --concurrency=1
+
+  web:
+    build: ../web
+    image: vigil-funnel-web
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      PUBLIC_WEB_HOSTS: localhost:3000,127.0.0.1:3000
+      ADMIN_WEB_HOSTS: localhost:3001,127.0.0.1:3001
+      PUBLIC_WEB_URL: http://localhost:3000
+      ADMIN_WEB_URL: http://localhost:3001
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+  admin-web:
+    build: ../web
+    image: vigil-funnel-web
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      PUBLIC_WEB_HOSTS: localhost:3000,127.0.0.1:3000
+      ADMIN_WEB_HOSTS: localhost:3001,127.0.0.1:3001
+      PUBLIC_WEB_URL: http://localhost:3000
+      ADMIN_WEB_URL: http://localhost:3001
+    depends_on:
+      - api
+    ports:
+      - "3001:3000"
+
+volumes:
+  pgdata:
+  evolution_pgdata:
+  evolution_data:
