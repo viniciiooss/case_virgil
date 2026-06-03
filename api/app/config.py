@@ -2,8 +2,9 @@
 
 All external integrations degrade gracefully: if a provider key is absent the
 system falls back to a deterministic stub so the full funnel runs end-to-end
-with *zero* secrets (the Pareto team can validate immediately). Selecting an
-LLM provider and adding its key unlocks full-fidelity copy and reasoning.
+with *zero* secrets (the Pareto team can validate immediately). Adding an
+OpenRouter key unlocks full-fidelity copy and reasoning. Claude and other
+models can still be selected through OpenRouter model ids.
 """
 from __future__ import annotations
 
@@ -30,11 +31,8 @@ class Settings(BaseSettings):
     dashboard_password: str = "vigil-summit-2026"
     cors_origins: str = "http://localhost:3000,http://localhost:3001"
 
-    # --- LLM ---
-    llm_provider: Literal["claude", "openrouter"] = "claude"
-    anthropic_api_key: str | None = None
-    model_fast: str = "claude-sonnet-4-6"          # cadence copy + intent classification
-    model_smart: str = "claude-opus-4-8"           # enrichment synthesis + scoring
+    # --- LLM (OpenRouter is the single gateway; choose Claude via OpenRouter model ids) ---
+    llm_provider: Literal["openrouter"] = "openrouter"
     openrouter_api_key: str | None = None
     openrouter_model_fast: str = "deepseek/deepseek-v4-flash"   # cadence copy + intent
     openrouter_model_smart: str = "deepseek/deepseek-v4-flash"  # enrichment synthesis
@@ -97,7 +95,11 @@ class Settings(BaseSettings):
             return value
         provider = value.strip().lower()
         aliases = {
-            "anthropic": "claude",
+            # Backward-compatible aliases from older env files. Direct Anthropic
+            # support was removed; use OpenRouter model ids such as
+            # "anthropic/claude-..." when Claude is desired.
+            "anthropic": "openrouter",
+            "claude": "openrouter",
             "open-router": "openrouter",
             "openrouterai": "openrouter",
         }
@@ -112,20 +114,14 @@ class Settings(BaseSettings):
 
     @property
     def llm_live(self) -> bool:
-        if self.llm_provider == "openrouter":
-            return bool(self.openrouter_api_key)
-        return bool(self.anthropic_api_key)
+        return bool(self.openrouter_api_key)
 
     def llm_model(self, *, smart: bool = False) -> str:
-        if self.llm_provider == "openrouter":
-            return self.openrouter_model_smart if smart else self.openrouter_model_fast
-        return self.model_smart if smart else self.model_fast
+        return self.openrouter_model_smart if smart else self.openrouter_model_fast
 
     def judge_model(self) -> str:
         """Model used by the G-Eval judge — kept separate from the subject model."""
-        if self.llm_provider == "openrouter":
-            return self.openrouter_judge_model
-        return self.model_smart
+        return self.openrouter_judge_model
 
     @property
     def embeddings_live(self) -> bool:

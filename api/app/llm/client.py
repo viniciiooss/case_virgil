@@ -1,4 +1,4 @@
-"""Provider-selectable LLM wrapper.
+"""OpenRouter-backed LLM wrapper.
 
 Exposes two primitives used across the agent:
   * ``complete``  -> free-form text (cadence copy)
@@ -8,8 +8,9 @@ Exposes two primitives used across the agent:
 *callers* fall back to deterministic logic (see copywriter / intents / enrichment),
 so the whole funnel still runs without any secret.
 
-Claude keeps the original Anthropic tool-use path. OpenRouter uses its
-OpenAI-compatible Chat Completions REST API with JSON schema structured output.
+OpenRouter is the single gateway. Claude can still be used by setting the
+OpenRouter model id to an Anthropic Claude model (for example
+``anthropic/claude-...``), but there is no direct Anthropic SDK path here.
 """
 from __future__ import annotations
 
@@ -21,17 +22,6 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 from app import observability as obs
 from app.config import settings
-
-_anthropic_client = None
-
-
-def _get_anthropic_client():
-    global _anthropic_client
-    if _anthropic_client is None:
-        import anthropic
-
-        _anthropic_client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-    return _anthropic_client
 
 
 live: bool = settings.llm_live
@@ -69,7 +59,7 @@ def _openai_compatible_payload(
 
 def _openrouter_generate(payload: dict[str, Any]) -> dict[str, Any]:
     if not settings.openrouter_api_key:
-        raise RuntimeError("OPENROUTER_API_KEY is required when LLM_PROVIDER=openrouter")
+        raise RuntimeError("OPENROUTER_API_KEY is required for live LLM calls")
 
     url = f"{settings.openrouter_base_url.rstrip('/')}/chat/completions"
     headers = {
@@ -109,24 +99,32 @@ def _json_from_text(text: str) -> dict[str, Any]:
     return data
 
 
+def _usage_from_openrouter(response: dict[str, Any]) -> dict | None:
+    """Extract token counts from an OpenRouter/OpenAI-compatible response."""
+    u = response.get("usage")
+    if not u:
+        return None
+    usage: dict = {"unit": "TOKENS"}
+    if u.get("prompt_tokens") is not None:
+        usage["input"] = u["prompt_tokens"]
+    if u.get("completion_tokens") is not None:
+        usage["output"] = u["completion_tokens"]
+    if u.get("total_tokens") is not None:
+        usage["total"] = u["total_tokens"]
+    # OpenRouter may also expose the real model used (after routing).
+    return usage
+
+
 @retry(stop=stop_after_attempt(5), wait=wait_exponential(multiplier=2, max=30), reraise=True)
 def complete(system: str, user: str, *, smart: bool = False, max_tokens: int | None = None, model: str | None = None) -> str:
     model = model or settings.llm_model(smart=smart)
     with obs.generation("llm.complete", model=model, provider=settings.llm_provider, input=user) as gen:
-        if settings.llm_provider == "openrouter":
-            payload = _openai_compatible_payload(
-                system, user, model=model, max_tokens=max_tokens or settings.llm_max_tokens
-            )
-            result = _text_from_openai_compatible_response(_openrouter_generate(payload))
-        else:
-            resp = _get_anthropic_client().messages.create(
-                model=model,
-                max_tokens=max_tokens or settings.llm_max_tokens,
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": user}],
-            )
-            result = "".join(block.text for block in resp.content if block.type == "text").strip()
-        obs.set_output(gen, result)
+        payload = _openai_compatible_payload(
+            system, user, model=model, max_tokens=max_tokens or settings.llm_max_tokens
+        )
+        raw = _openrouter_generate(payload)
+        result = _text_from_openai_compatible_response(raw)
+        obs.set_output(gen, result, usage=_usage_from_openrouter(raw))
         return result
 
 
@@ -139,28 +137,16 @@ def structured(
     with obs.generation(
         f"llm.structured:{tool_name}", model=model, provider=settings.llm_provider, input=user
     ) as gen:
-        if settings.llm_provider == "openrouter":
-            payload = _openai_compatible_payload(
-                system,
-                f"{user}\n\nRetorne apenas o objeto JSON para `{tool_name}`.",
-                model=model,
-                max_tokens=settings.llm_max_tokens,
-                response_schema=tool_schema,
-                response_schema_name=tool_name,
-            )
-            text = _text_from_openai_compatible_response(_openrouter_generate(payload))
-            result = _json_from_text(text)
-        else:
-            resp = _get_anthropic_client().messages.create(
-                model=model,
-                max_tokens=settings.llm_max_tokens,
-                system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": user}],
-                tools=[{"name": tool_name, "description": f"Return the {tool_name}.", "input_schema": tool_schema}],
-                tool_choice={"type": "tool", "name": tool_name},
-            )
-            result = next((dict(b.input) for b in resp.content if b.type == "tool_use"), None)
-            if result is None:  # defensive: model returned text instead of a tool call
-                result = json.loads("".join(b.text for b in resp.content if b.type == "text"))
-        obs.set_output(gen, result)
+        payload = _openai_compatible_payload(
+            system,
+            f"{user}\n\nRetorne apenas o objeto JSON para `{tool_name}`.",
+            model=model,
+            max_tokens=settings.llm_max_tokens,
+            response_schema=tool_schema,
+            response_schema_name=tool_name,
+        )
+        raw = _openrouter_generate(payload)
+        text = _text_from_openai_compatible_response(raw)
+        result = _json_from_text(text)
+        obs.set_output(gen, result, usage=_usage_from_openrouter(raw))
         return result

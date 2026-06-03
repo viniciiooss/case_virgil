@@ -148,11 +148,11 @@ registered → enriched → engaging → confirmed ─┐
 
 ### Modelo de LLM
 
-**Claude (Anthropic)** como padrão; **OpenRouter** como alternativa configurável.
+**OpenRouter** como gateway único de LLM.
 
-O PDF dá preferência explícita ao ecossistema Anthropic para implementações que envolvam agência, uso de ferramentas e raciocínio estruturado — exatamente o perfil deste funil. Claude produz structured output nativo via JSON schema, tem alinhamento natural com tom consultivo e executivo, e é o modelo mais adequado para as decisões autônomas do agente (confirmar, retry, responder dúvida, agendar).
+O PDF dá preferência explícita ao ecossistema Anthropic para implementações que envolvam agência, uso de ferramentas e raciocínio estruturado. A aplicação atende isso por meio do **OpenRouter**: para usar Claude, basta configurar `OPENROUTER_MODEL_FAST`, `OPENROUTER_MODEL_SMART` ou `OPENROUTER_JUDGE_MODEL` com um model id Anthropic disponível no OpenRouter, por exemplo `anthropic/claude-...`.
 
-O OpenRouter está disponível via `LLM_PROVIDER=openrouter` para controle de custo e disponibilidade. A interface interna `llm.structured()` / `llm.complete()` é agnóstica — trocar o provider não altera o agente.
+A integração direta com o SDK da Anthropic foi removida para simplificar operação, segredos, testes e deploy. A interface interna `llm.structured()` / `llm.complete()` permanece a mesma; trocar de modelo não altera o agente, apenas as variáveis `OPENROUTER_MODEL_*`.
 
 **Fallback determinístico:** se o LLM falhar (erro, timeout, rate limit, output inválido), o sistema cai automaticamente para templates por etapa. O `meta` da mensagem registra `copy_source: "fallback:llm_error"` para rastreabilidade.
 
@@ -486,7 +486,7 @@ Os contratos de etapa recebem exemplos, tom e restrições por setor — sem ree
 
 Dashboard com filtros por evento, região, setor, canal, etapa e status. Métricas por evento: taxa de confirmação, no-show por segmento, reuniões agendadas, custo LLM por lead, fallback rate.
 
-**Quando escalar mais:** Qdrant/Pinecone para KB vetorial multi-tenant em larga escala; Temporal ou Dagster para workflows long-running com auditoria mais forte; model routing por custo/latência (Claude para high-stakes, modelo menor para classificação).
+**Quando escalar mais:** Qdrant/Pinecone para KB vetorial multi-tenant em larga escala; Temporal ou Dagster para workflows long-running com auditoria mais forte; model routing por custo/latência via OpenRouter (Claude para high-stakes, modelo menor para classificação).
 
 ---
 
@@ -496,7 +496,8 @@ Dashboard com filtros por evento, região, setor, canal, etapa e status. Métric
 
 ```bash
 cp .env.example .env
-# adicionar ANTHROPIC_API_KEY ou OPENROUTER_API_KEY para LLM real
+# Opcional: adicionar OPENROUTER_API_KEY para LLM real.
+# Para usar Claude, selecione um modelo Anthropic via OPENROUTER_MODEL_*.
 docker compose -f infra/docker-compose.yml up --build
 ```
 
@@ -536,11 +537,46 @@ O funil inteiro roda sem nenhuma chave de API. Cada integração tem fallback de
 
 | Integração | Sem chave (demo) | Com chave (produção) |
 |---|---|---|
-| LLM — geração de copy e enriquecimento | Templates determinísticos por etapa | Claude (`ANTHROPIC_API_KEY`) ou OpenRouter (`OPENROUTER_API_KEY`) |
+| LLM — geração de copy e enriquecimento | Templates determinísticos por etapa | OpenRouter (`OPENROUTER_API_KEY`); Claude pode ser escolhido por model id `anthropic/claude-...` |
 | Embeddings — RAG | Feature hashing (mesma dimensão) | Gemini Embedding 2 (`GEMINI_API_KEY`) |
 | E-mail | Mock (persiste no banco) | SMTP / Mailpit / Resend |
 | WhatsApp | Mock (persiste no banco) | Evolution API ou Meta Cloud API |
 | Agendamento | Mock (cria Meeting no banco) | Cal.com |
+
+### Disparar etapa manualmente pelo painel
+
+No detalhe do lead, os botões de etapa chamam `/sim/send-step`. Esse endpoint usa o **canal real configurado** — números em `WHATSAPP_ALLOWED_NUMBERS` recebem a mensagem de verdade no WhatsApp.
+
+**O `send_if` é avaliado mesmo no disparo manual** — o botão não bypassa as condições da régua. Se a condição não for atendida, retorna HTTP 409 e nada é enviado:
+
+| Etapa | Condição | HTTP 409 quando |
+|---|---|---|
+| RSVP (WhatsApp) | `confirmed == False` | Lead já confirmou |
+| Antecipação | `confirmed == True` | Lead ainda não confirmou |
+| Prova social | `attended == True` sem reunião | Lead não compareceu |
+| No-show: Convite 1:1 | `attended == False` sem reunião | Lead compareceu |
+
+Isso é intencional: respeita a lógica de negócio mesmo no modo manual. Para forçar um step ignorando a condição, use a API diretamente passando `force=true` ou ajuste o estado do lead antes.
+
+### ⚠️ Atenção: sempre faça Reset antes de criar um lead real
+
+Se você rodou a **simulação completa** antes de cadastrar um lead real para teste no WhatsApp, o relógio virtual do evento (`clock_now`) fica avançado até o pós-evento (ex.: 18/06). Quando o worker Celery faz o `tick`, ele vê todos os `cadence_steps` do novo lead como vencidos e **dispara todas as etapas de uma vez** — RSVP, véspera, manhã do evento, tudo junto.
+
+**Como evitar:**
+
+Clique em **Resetar** no painel antes de cadastrar o lead real. O reset zera o `clock_now` junto com os leads e mensagens da simulação.
+
+Ou, se quiser preservar os dados da simulação e só zerar o relógio:
+
+```bash
+docker compose -f infra/docker-compose.yml exec db \
+  psql -U vigil -d vigil -c \
+  "UPDATE events SET clock_now = NULL WHERE slug = 'vigil-summit-2026';"
+```
+
+Com `clock_now = NULL`, o worker usa o relógio real e só dispara steps cujas datas já passaram de verdade.
+
+---
 
 ### Inspeção do banco via psql
 
@@ -687,7 +723,7 @@ pareto/
 │   │   │                         # engine.py (tick)
 │   │   ├── adapters/             # channels (mock|smtp|evolution|meta),
 │   │   │                         # enrichment, scheduler
-│   │   ├── llm/                  # client.py (Claude/OpenRouter), embeddings.py
+│   │   ├── llm/                  # client.py (OpenRouter), embeddings.py
 │   │   ├── rag/                  # store.py (ingest + retrieve via pgvector)
 │   │   ├── eval/                 # metrics.py, judge_model.py,
 │   │   │                         # golden_dataset.py, run_eval.py

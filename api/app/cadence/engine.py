@@ -120,16 +120,32 @@ def dispatch_step(session: Session, step: Step, lead: Lead, event: Event) -> Mes
     return msg
 
 
-def send_named_step(session: Session, lead: Lead, step_key: str) -> Message:
+def send_named_step(session: Session, lead: Lead, step_key: str, *, force: bool = False) -> Message:
     """Dispatch one named cadence step on demand (used by the live test harness)."""
     step = step_registry().get(step_key)
     if step is None:
         raise KeyError(f"unknown step '{step_key}'")
+    cs = next((c for c in lead.steps if c.step_key == step_key), None)
+    already_sent = session.scalar(
+        select(Message)
+        .where(
+            Message.lead_id == lead.id,
+            Message.direction == Direction.outbound,
+            Message.step_key == step_key,
+        )
+        .order_by(Message.id.desc())
+        .limit(1)
+    )
+    if not force and already_sent is not None:
+        raise ValueError(f"step '{step_key}' was already sent for lead {lead.id}")
+    if not force and cs is not None and cs.status != StepStatus.pending:
+        raise ValueError(
+            f"step '{step_key}' is already {cs.status.value} for lead {lead.id}"
+        )
     if not step.send_if(ctx_for(session, lead)):
         raise ValueError(f"step '{step_key}' is not eligible for lead {lead.id}")
     with obs.turn("cadence.send_step", {"lead_id": lead.id, "step": step_key}):
         msg = dispatch_step(session, step, lead, lead.event)
-    cs = next((c for c in lead.steps if c.step_key == step_key), None)
     if cs is not None:
         cs.status = StepStatus.sent
         cs.message_id = msg.id

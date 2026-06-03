@@ -36,6 +36,9 @@ def tick_all_events() -> dict:
     out: dict[str, dict] = {}
     try:
         for event in session.scalars(select(Event)):
+            if lock.exists(f"vigil:sim_run:{event.id}"):
+                out[event.slug] = {"status": "skipped", "reason": "simulation_running"}
+                continue
             out[event.slug] = tick(session, event)
     finally:
         session.close()

@@ -6,15 +6,18 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
+import redis
 from sqlalchemy.orm import Session
 
 from app.adapters.channels import mock_channels
 from app.cadence.engine import send_named_step
+from app.config import settings
 from app.db import get_session
 from app.deps import require_dashboard_password
 from app.models import Lead
 from app.schemas import LeadCreate
 from app.services import funnel
+from app.services.lead_sources import MANUAL_LEAD_SOURCES
 from app.services.leads import get_event, register_lead
 from app.sim import simulator as sim
 
@@ -23,6 +26,7 @@ router = APIRouter(
 )
 
 DEFAULT_EVENT = "vigil-summit-2026"
+_SIM_RUN_LOCK_TTL_SECONDS = 900
 
 
 def _msg_view(msg) -> dict:
@@ -62,13 +66,23 @@ def test_lead(payload: TestLeadIn, event_slug: str = DEFAULT_EVENT, session: Ses
 
 
 @router.post("/send-step")
-def send_step(lead_id: int, step_key: str, session: Session = Depends(get_session)):
+def send_step(
+    lead_id: int,
+    step_key: str,
+    force: bool = False,
+    session: Session = Depends(get_session),
+):
     """Fire one named régua step to a lead on its real channel (e.g. pre_rsvp)."""
     lead = session.get(Lead, lead_id)
     if lead is None:
         raise HTTPException(status_code=404, detail="lead not found")
+    lock = redis.Redis.from_url(settings.redis_url)
+    if lock.exists(f"vigil:sim_run:{lead.event_id}"):
+        raise HTTPException(status_code=409, detail="simulation already running")
+    if lead.source not in MANUAL_LEAD_SOURCES:
+        raise HTTPException(status_code=403, detail="manual dispatch is only available for manually registered leads")
     try:
-        msg = send_named_step(session, lead, step_key)
+        msg = send_named_step(session, lead, step_key, force=force)
     except KeyError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except ValueError as e:
@@ -87,7 +101,7 @@ def reset(event_slug: str = DEFAULT_EVENT, session: Session = Depends(get_sessio
 def register(event_slug: str = DEFAULT_EVENT, session: Session = Depends(get_session)):
     event = get_event(session, event_slug)
     with mock_channels():
-        n = sim.register_all(session, event)
+        n = sim.register_all(session, event, sim.PERSONAS[: sim.DEFAULT_SIM_PERSONA_COUNT])
     return {"registered": n, "metrics": funnel.metrics(session, event)}
 
 
@@ -96,11 +110,25 @@ def run(event_slug: str = DEFAULT_EVENT, reset_first: bool = True, session: Sess
     """Run the entire campaign (capture -> pre -> event -> post) and return the
     phase-by-phase log plus final metrics."""
     event = get_event(session, event_slug)
-    if reset_first:
-        sim.reset(session, event)
-    with mock_channels():
-        log = sim.run_full(session, event)
-    return {"log": log, "metrics": funnel.metrics(session, event)}
+    lock_key = f"vigil:sim_run:{event.id}"
+    lock = redis.Redis.from_url(settings.redis_url)
+    if not lock.set(lock_key, "1", nx=True, ex=_SIM_RUN_LOCK_TTL_SECONDS):
+        raise HTTPException(status_code=409, detail="simulation already running")
+    try:
+        if reset_first:
+            sim.reset(session, event)
+        with mock_channels():
+            log = sim.run_full(session, event, sim.PERSONAS[: sim.DEFAULT_SIM_PERSONA_COUNT])
+        event.clock_now = None
+        session.commit()
+        return {"log": log, "metrics": funnel.metrics(session, event)}
+    finally:
+        try:
+            event.clock_now = None
+            session.commit()
+        except Exception:
+            session.rollback()
+        lock.delete(lock_key)
 
 
 @router.post("/step")

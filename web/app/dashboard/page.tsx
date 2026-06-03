@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { dash, ApiError } from "@/lib/api";
 import { ThemeToggle } from "../ThemeToggle";
 
@@ -15,6 +15,7 @@ export default function Dashboard() {
   const [steps, setSteps] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async (
@@ -74,13 +75,15 @@ export default function Dashboard() {
   };
 
   const run = async (path: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError("");
     try {
       await dash(path, password, { method: "POST" });
       await load(password, null);
       setSelected(null); setConnected(true);
     } catch (e: any) { setError(e?.message || "Ação falhou."); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
 
   const openLead = async (id: number) => {
@@ -93,13 +96,15 @@ export default function Dashboard() {
   };
 
   const sendStep = async (leadId: number, key: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true); setError("");
     try {
       await dash(`/sim/send-step?lead_id=${leadId}&step_key=${key}`, password, { method: "POST" });
       await openLead(leadId);
       await load();
     } catch (e: any) { setError(e?.message || "Falha ao disparar etapa."); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
 
   if (!authed) {
@@ -358,7 +363,9 @@ const STEP_LABELS: Record<string, string> = {
 const stepLabel = (k: string) => STEP_LABELS[k] ?? k.replace(/_/g, " ");
 
 function LeadDetail({ data, onSend, busy }: { data: any; onSend: (id: number, key: string) => void; busy: boolean }) {
-  const { lead, intelligence, meeting, messages } = data;
+  const { lead, intelligence, meeting, messages, steps = [] } = data;
+  const stepStatus = new Map<string, string>(steps.map((s: any) => [s.step_key, s.status]));
+  const manualControlsEnabled = Boolean(lead.manual_controls_enabled);
   return (
     <div className="gold-edge space-y-4 rounded-lg border border-rule bg-paper-raised p-4 shadow-paper">
       <div>
@@ -376,12 +383,23 @@ function LeadDetail({ data, onSend, busy }: { data: any; onSend: (id: number, ke
             <div key={group}>
               <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-ink-faint">{group}</div>
               <div className="flex flex-wrap gap-1.5">
-                {steps.map(([label, key]) => (
-                  <button key={key} disabled={busy} onClick={() => onSend(lead.id, key)}
+                {steps.map(([label, key]) => {
+                  const status = stepStatus.get(key);
+                  const alreadyProcessed = Boolean(status && status !== "pending");
+                  const disabled = busy || alreadyProcessed || !manualControlsEnabled;
+                  const title = !manualControlsEnabled
+                    ? "Lead de simulação: acompanhamento somente leitura"
+                    : alreadyProcessed
+                      ? `Etapa ${stepStatusLabel(status)}`
+                      : label;
+                  return (
+                  <button key={key} disabled={disabled} onClick={() => onSend(lead.id, key)}
+                    title={title}
                     className="rounded-md border border-rule px-2 py-1 text-[11px] text-ink-muted transition hover:bg-paper-sunken hover:text-ink disabled:cursor-not-allowed disabled:opacity-40">
-                    {label}
+                    {label}{alreadyProcessed ? ` · ${stepStatusLabel(status)}` : ""}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}
@@ -625,6 +643,15 @@ function StatusBadge({ s }: { s: string }) {
 function IntentBadge({ intent }: { intent: string }) {
   const m = INTENT_META[intent] || INTENT_META.other;
   return <Badge cls={m.cls} glyph={m.glyph} label={m.label} raw={intent} />;
+}
+
+function stepStatusLabel(status?: string) {
+  return ({
+    sent: "enviada",
+    skipped: "pulada",
+    cancelled: "cancelada",
+    pending: "pendente",
+  } as Record<string, string>)[status || ""] || status || "—";
 }
 
 const Th = ({ children, className = "" }: any) => <th className={`px-3 py-2 font-medium ${className}`}>{children}</th>;

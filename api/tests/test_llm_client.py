@@ -1,4 +1,4 @@
-"""LLM provider selection and OpenRouter REST payload tests."""
+"""OpenRouter LLM configuration and REST payload tests."""
 from __future__ import annotations
 
 from typing import Any
@@ -23,33 +23,19 @@ class _FakeResponse:
 
 
 def test_llm_live_uses_selected_provider():
-    assert _settings(llm_provider="claude", anthropic_api_key="sk").llm_live is True
-    assert (
-        _settings(
-            llm_provider="claude",
-            anthropic_api_key=None,
-            openrouter_api_key="openrouter-key",
-        ).llm_live
-        is False
-    )
+    assert _settings(openrouter_api_key="openrouter-key").llm_live is True
     assert _settings(llm_provider="openrouter", openrouter_api_key="openrouter-key").llm_live is True
-    assert (
-        _settings(
-            llm_provider="openrouter",
-            anthropic_api_key="sk",
-            openrouter_api_key=None,
-        ).llm_live
-        is False
-    )
+    assert _settings(llm_provider="openrouter", openrouter_api_key=None).llm_live is False
+    assert _settings(llm_provider="claude", openrouter_api_key="openrouter-key").llm_live is True
 
 
-def test_llm_model_uses_provider_specific_defaults():
-    claude = _settings(llm_provider="claude")
+def test_llm_model_uses_openrouter_defaults_and_legacy_aliases():
+    legacy_claude_alias = _settings(llm_provider="claude")
     openrouter = _settings(llm_provider="openrouter")
     openrouter_alias = _settings(llm_provider="Open-Router")
 
-    assert claude.llm_model() == "claude-sonnet-4-6"
-    assert claude.llm_model(smart=True) == "claude-opus-4-8"
+    assert legacy_claude_alias.llm_provider == "openrouter"
+    assert legacy_claude_alias.llm_model() == "deepseek/deepseek-v4-flash"
     assert openrouter.llm_model() == "deepseek/deepseek-v4-flash"
     assert openrouter.llm_model(smart=True) == "deepseek/deepseek-v4-flash"
     assert openrouter.judge_model() == "deepseek/deepseek-v4-flash"

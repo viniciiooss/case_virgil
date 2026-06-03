@@ -9,6 +9,7 @@ from app.db import get_session
 from app.deps import require_dashboard_password
 from app.models import CadenceStep, Direction, Lead, Meeting
 from app.services import funnel
+from app.services.lead_sources import MANUAL_LEAD_SOURCES
 from app.services.leads import get_event
 
 router = APIRouter(
@@ -45,10 +46,11 @@ def lead_timeline(lead_id: int, session: Session = Depends(get_session)):
     return {
         "lead": {
             "id": lead.id, "name": lead.name, "email": lead.email, "company": lead.company,
-            "role": lead.role, "phone": lead.phone, "status": lead.status.value,
+            "role": lead.role, "phone": lead.phone, "source": lead.source, "status": lead.status.value,
             "confirmed": lead.confirmed, "attended": lead.attended,
             "unsubscribed": lead.unsubscribed, "sessions_viewed": lead.sessions_viewed,
             "engagement_score": lead.engagement_score,
+            "manual_controls_enabled": lead.source in MANUAL_LEAD_SOURCES,
         },
         "intelligence": None if intel is None else {
             "seniority": intel.seniority, "sector": intel.sector,

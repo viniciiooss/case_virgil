@@ -28,7 +28,7 @@ A arquitetura combina:
 - LangGraph para o primeiro turno do agente: enriquecimento e planejamento da régua.
 - Réguas pré e pós-evento com regras de negócio declarativas e estado durável em banco.
 - RAG com pgvector para mensagens fundamentadas no conteúdo real da Vigil.AI.
-- LLM configurável (Claude/Anthropic ou OpenRouter) para geração de copy, classificação de intenção e enriquecimento.
+- LLM via OpenRouter para geração de copy, classificação de intenção e enriquecimento; Claude pode ser escolhido pelo model id `anthropic/claude-...`.
 - WhatsApp e e-mail como canais complementares, com adapters reais e mock.
 - Dashboard administrativo protegido por senha com simulação completa.
 - Avaliação automatizada com DeepEval/G-Eval para copy, inteligência, intenção e RAG.
@@ -71,7 +71,7 @@ A solução implementada cobre o funil completo:
 | 3 | Documentação técnica | Este documento + `README.md`, `PRODUCT.md` e `DESIGN.md`. |
 | 4 | Acesso para teste | Docker Compose sobe API, banco, Redis, Mailpit, frontend público e painel admin. Instruções detalhadas na seção "Como Testar". |
 | 5 | Conversas demonstráveis | Simulação completa com personas sintéticas e fluxo live via Evolution API para número autorizado. |
-| 6 | Stack com LLM | Claude/Anthropic como preferência principal. Provider configurável via `LLM_PROVIDER`. Structured output, fallback determinístico e observabilidade por chamada. |
+| 6 | Stack com LLM | OpenRouter como gateway único. Claude continua disponível indiretamente por model id Anthropic no OpenRouter. Structured output, fallback determinístico e observabilidade por chamada. |
 
 ### Opcionais (todos implementados)
 
@@ -319,19 +319,22 @@ Após o evento, a presença é resolvida e a régua comercial é planejada autom
 
 ### LLM
 
-O projeto usa provider configurável via variável de ambiente:
+O projeto usa **OpenRouter como gateway único de LLM**:
 
-- `LLM_PROVIDER=claude` — usa Claude via Anthropic (preferência do PDF).
-- `LLM_PROVIDER=openrouter` — usa modelos via OpenRouter (ex.: DeepSeek V4 Flash para custo controlado).
+- `LLM_PROVIDER=openrouter` — mantido por clareza e compatibilidade.
+- `OPENROUTER_MODEL_FAST` — modelo para copy curta e intent classification.
+- `OPENROUTER_MODEL_SMART` — modelo para enriquecimento e tarefas mais complexas.
+- `OPENROUTER_JUDGE_MODEL` — modelo usado como juiz no DeepEval/G-Eval.
 
-Ambos os providers produzem structured output. A interface interna não muda com a troca de provider.
+Para usar Claude, não é mais necessário `ANTHROPIC_API_KEY`. Basta selecionar um modelo Claude disponível no OpenRouter, por exemplo `anthropic/claude-...`, nas variáveis `OPENROUTER_MODEL_*`.
 
-**Por que Claude/Anthropic é a escolha principal:**
+**Por que OpenRouter como gateway único:**
 
-- Melhor qualidade para raciocínio estruturado e uso de ferramentas.
-- Structured output nativo com JSON schema.
-- Alinhamento natural com tom consultivo e executivo.
-- Preferência explícita do PDF para "implementações que envolvam agência, uso de ferramentas e raciocínio estruturado".
+- Simplifica secrets: uma chave LLM em vez de múltiplos providers.
+- Permite trocar entre DeepSeek, Claude, Gemini, Qwen e outros sem refatorar o agente.
+- Mantém structured output via endpoint OpenAI-compatible.
+- Permite usar Claude quando necessário, mas sem integração direta com o SDK da Anthropic.
+- Reduz superfície de manutenção no deploy.
 
 **Fallback determinístico:**
 
@@ -608,11 +611,11 @@ Nenhum dado do perfil é inventado. Se o campo não estiver disponível, o copyw
 
 ---
 
-### Decisão 4 — LLM configurável por provider
+### Decisão 4 — OpenRouter como gateway único de LLM
 
 **Problema:** hard-code de modelo cria fragilidade por custo, rate limit e mudança de fornecedor.
 
-**Escolha:** interface interna `llm.structured()` e `llm.complete()` agnóstica de provider. Claude é a preferência principal (alinhada ao PDF e ao nível de raciocínio exigido); OpenRouter como alternativa para custo e disponibilidade.
+**Escolha:** interface interna `llm.structured()` e `llm.complete()` usando OpenRouter como gateway único. Claude continua disponível por model id `anthropic/claude-...`, mas a aplicação não usa mais a integração direta com Anthropic.
 
 **Alternativa descartada:** modelo hard-coded. Inviabiliza troca sem refatoração.
 
@@ -680,7 +683,38 @@ A simulação usa 12 personas sintéticas cobrindo setores diferentes (financeir
 
 ### Disparar Etapa Manualmente pelo Painel
 
-No dashboard, ao abrir um lead, os botões de etapa (Boas-vindas, RSVP, Lembrete, Follow-up comercial) chamam `/sim/send-step`. Esse endpoint **usa o canal real configurado** (Evolution API se `WHATSAPP_PROVIDER=evolution`). Números na `WHATSAPP_ALLOWED_NUMBERS` recebem a mensagem no WhatsApp de verdade.
+No dashboard, ao abrir um lead, os botões de etapa chamam `/sim/send-step`. Esse endpoint **usa o canal real configurado** (Evolution API se `WHATSAPP_PROVIDER=evolution`). Números na `WHATSAPP_ALLOWED_NUMBERS` recebem a mensagem no WhatsApp de verdade.
+
+**O `send_if` ainda é avaliado** — o disparo manual não ignora as condições da régua. Se a condição não for atendida, o endpoint retorna HTTP 409 e nada é enviado. Exemplos:
+
+| Botão | Condição (`send_if`) | Resultado se não atendida |
+|---|---|---|
+| RSVP (WhatsApp) | `lead.confirmed == False` | 409 — lead já confirmou |
+| Antecipação | `lead.confirmed == True` | 409 — lead ainda não confirmou |
+| Prova social (pós) | `lead.attended == True AND sem reunião` | 409 — lead não compareceu |
+| No-show: Convite 1:1 | `lead.attended == False AND sem reunião` | 409 — lead compareceu |
+
+Isso é intencional: o painel permite forçar o disparo de qualquer etapa da régua no tempo certo, mas respeita a lógica de negócio — não envia uma mensagem de antecipação para quem ainda não confirmou, por exemplo.
+
+### ⚠️ Atenção: sempre faça Reset antes de criar um lead real
+
+**Problema:** se a simulação completa foi executada antes de cadastrar um lead real para teste no WhatsApp, o relógio virtual do evento (`clock_now`) fica avançado até o pós-evento. Quando o worker Celery faz o `tick` a cada 60 segundos, ele compara as datas dos `cadence_steps` com o `clock_now` — e como todos os steps do novo lead têm datas anteriores ao relógio virtual, **todas as etapas são disparadas de uma vez**.
+
+**Exemplo real:** simulação roda e avança `clock_now` para 18/06. Novo lead é cadastrado com steps agendados em 04/06, 08/06, 10/06 e 11/06. No próximo tick, o worker vê `clock_now (18/06) > scheduled_for` em todos os steps e envia RSVP + véspera + manhã do evento tudo junto.
+
+**Como evitar:**
+
+Clique em **Resetar** no painel antes de cadastrar o lead real. O reset zera o `clock_now` junto com os leads e mensagens da simulação.
+
+Se quiser preservar os dados da simulação e apenas zerar o relógio:
+
+```bash
+docker compose -f infra/docker-compose.yml exec db \
+  psql -U vigil -d vigil -c \
+  "UPDATE events SET clock_now = NULL WHERE slug = 'vigil-summit-2026';"
+```
+
+Com `clock_now = NULL`, o worker usa o relógio real e só dispara steps cujas datas já passaram de verdade.
 
 ---
 
@@ -774,7 +808,7 @@ Se eu começasse amanhã, atacaria primeiro banco e enriquecimento — toda a qu
 Migrar `.env` para secret manager e configurar:
 
 - `DATABASE_URL`, `REDIS_URL`.
-- `ANTHROPIC_API_KEY` ou `OPENROUTER_API_KEY`.
+- `OPENROUTER_API_KEY`.
 - `GEMINI_API_KEY`.
 - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`.
 - Credenciais SMTP/Resend, Meta WhatsApp Cloud API, Cal.com.
@@ -884,7 +918,7 @@ Se o volume superar a capacidade do PostgreSQL como vector DB:
 - Migrar `kb_chunks` para Qdrant ou Pinecone com namespace multi-tenant.
 - Usar Temporal ou Dagster para workflows long-running com auditoria mais forte.
 - Implementar feature store de conta/lead para enriquecimento incremental.
-- Model routing por custo/latência (Claude para high-stakes, modelo menor para classificação).
+- Model routing por custo/latência via OpenRouter (Claude para high-stakes, modelo menor para classificação).
 
 ---
 
@@ -918,7 +952,7 @@ cd pareto
 
 # 2. Copiar e configurar .env
 cp .env.example .env
-# Preencher LLM_PROVIDER, ANTHROPIC_API_KEY (ou OPENROUTER_API_KEY), GEMINI_API_KEY
+# Preencher OPENROUTER_API_KEY, modelos OPENROUTER_MODEL_* e GEMINI_API_KEY
 
 # 3. Subir os serviços
 docker compose -f infra/docker-compose.yml up --build

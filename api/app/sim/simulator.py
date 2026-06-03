@@ -25,9 +25,11 @@ from app.models import Channel, Direction, Event, Lead, LeadStatus, Message
 from app.schemas import LeadCreate
 from app.seed.event import AGENDA
 from app.seed.personas import PERSONAS
+from app.services.lead_sources import SIMULATION_LEAD_SOURCE
 from app.services.leads import register_lead
 
 _BEHAVIOR = {p["email"]: p["behavior"] for p in PERSONAS}
+DEFAULT_SIM_PERSONA_COUNT = 5
 
 
 def _roll(*parts) -> float:
@@ -69,7 +71,7 @@ def register_all(session: Session, event: Event, personas: list[dict] | None = N
             LeadCreate(
                 name=p["name"], email=p["email"], company=p["company"], role=p["role"],
                 company_size=p["company_size"], phone=p["phone"], consent=True,
-                event_slug=event.slug,
+                event_slug=event.slug, source=SIMULATION_LEAD_SOURCE,
             ),
         )
         n += 1
@@ -129,8 +131,11 @@ def process_reactions(session: Session, event: Event) -> dict:
 
         # Occasional question on early touches
         elif msg.step_key in ("pre_why_matters", "pre_why_nudge_wa"):
-            if _roll(lead.email, msg.step_key, "q") < 0.15:
-                handle_inbound(session, lead, msg.channel, "Qual o endereço exato e tem estacionamento?")
+            question = "Qual o endereço exato e tem estacionamento?"
+            if _roll(lead.email, msg.step_key, "q") < 0.15 and not _has_inbound_text(
+                session, lead, question
+            ):
+                handle_inbound(session, lead, msg.channel, question)
                 stats["questions"] += 1
 
         # Post-event nurture -> meeting interest (Day 4 régua)
@@ -147,6 +152,21 @@ def _has_meeting(session: Session, lead: Lead) -> bool:
     from app.models import Meeting
 
     return session.scalar(select(Meeting).where(Meeting.lead_id == lead.id).limit(1)) is not None
+
+
+def _has_inbound_text(session: Session, lead: Lead, text: str) -> bool:
+    return (
+        session.scalar(
+            select(Message.id)
+            .where(
+                Message.lead_id == lead.id,
+                Message.direction == Direction.inbound,
+                Message.body == text,
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 # --------------------------------------------------------------------------- #

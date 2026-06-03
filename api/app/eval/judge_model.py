@@ -1,8 +1,8 @@
-"""DeepEval judge model = our configured provider (Claude or OpenRouter).
+"""DeepEval judge model = the configured OpenRouter model.
 
 This is what makes "LLM-as-a-Judge / G-Eval" run on the project's selected
-provider instead of defaulting to OpenAI. The judge reuses the same `llm.client`
-the agent uses, so the whole project needs a single provider key.
+OpenRouter model instead of defaulting to OpenAI. The judge reuses the same
+`llm.client` the agent uses, so the whole project needs a single OpenRouter key.
 """
 from __future__ import annotations
 

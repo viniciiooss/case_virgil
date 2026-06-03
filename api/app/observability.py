@@ -69,11 +69,26 @@ def generation(name: str, *, model: str, provider: str, input, metadata: dict | 
         yield gen
 
 
-def set_output(gen, output) -> None:
+def set_output(gen, output, *, usage: dict | None = None) -> None:
+    """Update the generation with output and optional token usage.
+
+    ``usage`` should be a dict with any of:
+      - ``input``        (int) — prompt tokens
+      - ``output``       (int) — completion tokens
+      - ``total``        (int) — total tokens (used when input/output aren't split)
+      - ``unit``         (str) — "TOKENS" (default) | "CHARACTERS" | "MILLISECONDS"
+
+    Langfuse uses these to compute cost when a model price entry exists.
+    For OpenRouter models that aren't in Langfuse's price catalogue, the token
+    counts still appear in the trace so cost can be calculated externally.
+    """
     if gen is None:
         return
     try:
-        gen.update(output=output)
+        update_kwargs: dict = {"output": output}
+        if usage:
+            update_kwargs["usage"] = usage
+        gen.update(**update_kwargs)
     except Exception:
         pass
 

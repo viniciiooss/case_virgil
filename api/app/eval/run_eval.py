@@ -119,9 +119,8 @@ def _deterministic_confirm_thanks(name: str) -> str:
 def main(event_slug: str = "vigil-summit-2026") -> None:
     if not llm.live:
         print(
-            "⚠  O evaluator usa LLM-as-a-Judge e precisa de um provider configurado.\n"
-            "   Defina LLM_PROVIDER + a chave (ex.: LLM_PROVIDER=openrouter, OPENROUTER_API_KEY=...).\n"
-            "   OpenRouter funciona bem para rodar a avaliação com modelos open-weight baratos."
+            "⚠  O evaluator usa LLM-as-a-Judge e precisa de OPENROUTER_API_KEY.\n"
+            "   Configure OPENROUTER_MODEL_* para escolher o modelo avaliado e o juiz."
         )
         return
 
@@ -304,8 +303,8 @@ def run_copy(
 ) -> bool:
     if not llm.live:
         print(
-            "⚠  O evaluator de copy usa LLM-as-a-Judge e precisa de LLM_PROVIDER + chave.\n"
-            "   Para este projeto, use LLM_PROVIDER=openrouter e OPENROUTER_API_KEY."
+            "⚠  O evaluator de copy usa LLM-as-a-Judge e precisa de OPENROUTER_API_KEY.\n"
+            "   Configure OPENROUTER_MODEL_* para escolher o modelo avaliado e o juiz."
         )
         return False
 
@@ -409,8 +408,8 @@ def run_copy(
 def run_intelligence(*, strict_live: bool = False) -> bool:
     if not llm.live:
         print(
-            "⚠  O evaluator de inteligência precisa de LLM_PROVIDER + chave.\n"
-            "   Para este projeto, use LLM_PROVIDER=openrouter e OPENROUTER_API_KEY."
+            "⚠  O evaluator de inteligência precisa de OPENROUTER_API_KEY.\n"
+            "   Configure OPENROUTER_MODEL_SMART para escolher o modelo de inteligência."
         )
         return False
 
@@ -459,8 +458,8 @@ def run_intents(*, force_llm: bool = False) -> bool:
     """
     if not llm.live:
         print(
-            "⚠  O evaluator de intents precisa de LLM_PROVIDER + chave.\n"
-            "   Para este projeto, use LLM_PROVIDER=openrouter e OPENROUTER_API_KEY."
+            "⚠  O evaluator de intents precisa de OPENROUTER_API_KEY.\n"
+            "   Configure OPENROUTER_MODEL_FAST para escolher o modelo de classificação."
         )
         return False
 

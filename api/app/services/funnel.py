@@ -13,6 +13,7 @@ from app.models import (
     Meeting,
     Message,
 )
+from app.services.lead_sources import MANUAL_LEAD_SOURCES
 
 
 def _count(session: Session, stmt) -> int:
@@ -100,6 +101,8 @@ def pipeline(session: Session, event: Event) -> list[dict]:
             "name": lead.name,
             "company": lead.company,
             "role": lead.role,
+            "source": lead.source,
+            "manual_controls_enabled": lead.source in MANUAL_LEAD_SOURCES,
             "sector": intel.sector if intel else "",
             "segment": intel.persona_segment if intel else "",
             "status": lead.status.value,

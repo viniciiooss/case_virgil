@@ -33,15 +33,64 @@ _SYSTEM = (
 _TOOL_SCHEMA = {
     "type": "object",
     "properties": {
-        "seniority": {"type": "string", "description": "c-level | director | manager | specialist"},
-        "sector": {"type": "string"},
-        "persona_segment": {"type": "string", "description": "chave de roteamento (geralmente = sector)"},
+        "seniority": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Use apenas uma chave curta: c-level | director | manager | specialist",
+        },
+        "sector": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Use apenas uma chave curta em inglês, ex.: financial, health, manufacturing",
+        },
+        "persona_segment": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Chave curta de roteamento, geralmente igual ao sector. Não escreva frase.",
+        },
         "interest_signals": {"type": "array", "items": {"type": "string"}},
         "pain_points": {"type": "array", "items": {"type": "string"}},
         "summary": {"type": "string", "description": "1 parágrafo: quem é o lead e qual ângulo usar"},
     },
     "required": ["seniority", "sector", "persona_segment", "interest_signals", "pain_points", "summary"],
 }
+
+_VALID_SENIORITY = {"c-level", "director", "manager", "specialist"}
+_VALID_SEGMENTS = {
+    "financial",
+    "health",
+    "manufacturing",
+    "government",
+    "retail",
+    "technology",
+    "education",
+    "generic",
+}
+
+
+def _short(value, *, fallback: str, limit: int) -> str:
+    text = str(value or "").strip()
+    if not text:
+        text = fallback
+    return guardrails.sanitize_text(text, limit)[:limit]
+
+
+def _routing_key(value, *, sector: str) -> str:
+    key = str(value or "").strip().lower()
+    key = key.replace(" ", "_").replace("-", "_")
+    if len(key) > 80 or key not in _VALID_SEGMENTS:
+        key = sector if sector in _VALID_SEGMENTS else "generic"
+    return _short(key, fallback="generic", limit=80)
+
+
+def _string_list(value, *, fallback: list[str], limit: int = 80, max_items: int = 6) -> list[str]:
+    items = value if isinstance(value, list) else fallback
+    out: list[str] = []
+    for item in items[:max_items]:
+        text = _short(item, fallback="", limit=limit)
+        if text:
+            out.append(text)
+    return out or fallback[:max_items]
 
 
 def _heuristic_summary(lead: Lead, raw: dict) -> str:
@@ -87,13 +136,18 @@ def enrich_lead(session: Session, lead: Lead) -> LeadIntelligence:
         }
 
     intel = lead.intelligence or LeadIntelligence()
-    intel.seniority = data["seniority"]
-    intel.sector = data["sector"]
+    seniority = str(data.get("seniority") or raw["seniority"]).strip().lower()
+    if seniority not in _VALID_SENIORITY:
+        seniority = raw["seniority"]
+    sector = _short(data.get("sector"), fallback=raw["sector"], limit=80).lower()
+
+    intel.seniority = _short(seniority, fallback=raw["seniority"], limit=60)
+    intel.sector = sector
     intel.company_size_band = lead.company_size
-    intel.persona_segment = data["persona_segment"]
-    intel.interest_signals = data["interest_signals"]
-    intel.pain_points = data["pain_points"]
-    intel.summary = data["summary"]
+    intel.persona_segment = _routing_key(data.get("persona_segment"), sector=sector)
+    intel.interest_signals = _string_list(data.get("interest_signals"), fallback=raw["interest_signals"])
+    intel.pain_points = _string_list(data.get("pain_points"), fallback=raw["pain_points"])
+    intel.summary = _short(data.get("summary"), fallback=_heuristic_summary(lead, raw), limit=4000)
     intel.raw = raw
     intel.source = raw.get("provider", "mock")
 
